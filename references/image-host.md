@@ -6,6 +6,7 @@
 |---|---|---|
 | `superbed`（新手推荐） | 没配过图床的人。注册聚合图床、复制一个密钥即可，不用装软件 | 本地 `~/.weiwuming/image-host.json` 或环境变量 |
 | `imgbb`（备用） | 聚合图床用不了时的备选 | 同上 |
+| `cloudinary`（备用，海外） | 已有 Cloudinary 账号、或想要更大免费额度的人；国内部分网络打不开 | 同上 |
 | `r2` | 有自己的 Cloudflare R2 存储桶和域名 | 同上 |
 | `picgo` | 已经在用 PicGo 的人 | PicGo 自己的配置，本 Skill 完全不接触 |
 
@@ -43,10 +44,10 @@ python <SKILL_ROOT>/scripts/upload_image.py --check --json
 
 按以下顺序决定，先命中先生效：
 
-1. 命令行 `--backend picgo|r2|superbed|imgbb`
+1. 命令行 `--backend picgo|r2|superbed|imgbb|cloudinary`
 2. 环境变量 `WEIWUMING_IMAGE_BACKEND`
 3. 配置文件里的 `"backend"` 字段（`setup_image_host.py --save` 会写这里）
-4. 自动：R2 五项配置齐全则用 `r2`，其次是已保存密钥的 `superbed`、`imgbb`，都没有则用 `picgo`
+4. 自动：R2 五项配置齐全则用 `r2`，其次是已保存密钥的 `superbed`、`imgbb`，再其次是三项凭据齐全的 `cloudinary`，都没有则用 `picgo`
 
 已经在用 PicGo 或 R2、又没有运行过 `--save` 的用户，行为与以前一致。
 
@@ -62,6 +63,7 @@ python <SKILL_ROOT>/scripts/upload_image.py --check --json
 |---|---|---|
 | [聚合图床](https://www.superbed.cn/) | **推荐** | 免费 500 MB、每小时 100 次 API（官方 `/api/v1/plans/` 接口）；支持微信扫码登录；有付费档，不靠用爱发电；服务条款未限制商用；图片网址 `pic1.imgdb.cn` 有国内节点，但会 302 跳到 `files.superbed.cn`，实际由 Cloudflare 提供图片；2026-11-05 实测粘贴进公众号后台转存成功（一张书封） |
 | [ImgBB](https://api.imgbb.com/) | 备用 | 有官方 API，单张 32 MB；英文界面，海外服务，国内访问情况未验证 |
+| [Cloudinary](https://cloudinary.com/) | 备用（海外） | 2026-12-14 查证：免费每月 25 个额度（1 个额度 = 1 GB 存储或 1 GB 流量或 1000 次转换），单张 10 MB，不用绑卡，超额不扣费只警告、再停用；英文界面。有第三方 2025 年测试称国内移动网络基本打不开 `res.cloudinary.com`、联通部分超时；公众号后台能否转存未验证 |
 | SM.MS | 不可用 | 已迁移到 S.EE，2026 年 2 月起不再开放免费注册 |
 | PICUI | 不选 | 条款规定免费套餐仅限非商用，且禁传未经授权的影视截图或封面、含二维码的图片；本 Skill 要传电影海报 |
 | 路过图床 | 不选 | 第三方评测称没有 API；官网解析到海外 IP |
@@ -90,6 +92,40 @@ python <SKILL_ROOT>/scripts/upload_image.py --check --json
 - ImgBB：`POST https://api.imgbb.com/1/upload?key=...`，表单字段 `image`，成功返回 `{"data":{"url":"..."}}`。[官方文档](https://api.imgbb.com/)
 - `--check` 发一个不带图片的上传请求：密钥无效会被明确拒绝，不会产生文件。
 - 上传时文件名换成内容 hash，本地文件名不会传上去。
+
+---
+
+# 后端：Cloudinary
+
+## 申请
+
+1. 在 <https://cloudinary.com/users/register_free> 注册（可用 Google / GitHub 账号登录）。
+2. 打开 <https://console.cloudinary.com/settings/api-keys>（控制台 Settings → API Keys），记下 Cloud name、API Key，点眼睛图标显示 API Secret。
+3. 保存：
+
+```bash
+python <SKILL_ROOT>/scripts/setup_image_host.py --save --provider cloudinary --cloud-name <Cloud name> --api-key <API Key>
+```
+
+然后粘贴 API Secret。也可以只粘贴一整行 `cloudinary://<API Key>:<API Secret>@<Cloud name>`。注意控制台上那行「API environment variable」是模板，`<your_api_key>`、`<your_api_secret>` 要换成真实值，没换会被拒绝。
+
+## 配置文件
+
+```json
+{
+  "backend": "cloudinary",
+  "cloudinary": {"cloud_name": "你的 Cloud name", "api_key": "你的 API Key", "api_secret": "你的 API Secret"}
+}
+```
+
+或用环境变量（优先于配置文件）：`CLOUDINARY_URL`，或者 `CLOUDINARY_CLOUD_NAME`、`CLOUDINARY_API_KEY`、`CLOUDINARY_API_SECRET`。
+
+## 接口
+
+- 上传：`POST https://api.cloudinary.com/v1_1/<Cloud name>/image/upload`，表单字段 `file`、`api_key`、`timestamp`、`public_id`、`signature`。签名是把 `public_id`、`timestamp` 按名排序拼成 `public_id=…&timestamp=…`，接上 API Secret 取 SHA-1；API Secret 本身不随请求发出。成功返回 `secure_url`（`https://res.cloudinary.com/...`）。[官方文档](https://cloudinary.com/documentation/authentication_signatures)
+- `public_id` 是 `weiwuming/<内容 hash 前 16 位>`：同一张图重复上传落在同一个地址，本地文件名不会传上去。
+- `--check` 用 Admin API 的 `GET /v1_1/<Cloud name>/ping`（Basic 认证）校验三项凭据，不上传、不耗上传额度；免费档 Admin API 每小时 500 次。
+- API Secret 等于账号的上传与管理权限，只存在本机；泄露了到 API Keys 页面重新生成一对，停用旧的。
 
 ---
 
@@ -256,11 +292,15 @@ python <SKILL_ROOT>/scripts/upload_image.py --backend r2 images/example.jpg
 
 ### 粘贴进公众号后图片显示不出来
 
-公众号后台要抓取外链图片，抓取失败就显示不出来。先在公众号里删掉重新粘贴一次；反复失败就换一家图床：运行 `setup_image_host.py --provider imgbb`，然后重新上传。
+公众号后台要抓取外链图片，抓取失败就显示不出来。先在公众号里删掉重新粘贴一次；反复失败就换一家图床：运行 `setup_image_host.py --provider imgbb`（或 `--provider cloudinary`），然后重新上传。用的是 Cloudinary 又反复失败，多半是国内网络打不开 `res.cloudinary.com`，换回聚合图床。
 
 ### 聚合图床 / ImgBB 提示不接受密钥
 
 密钥复制错了或已经重新生成过。回到申请页面复制最新的密钥，再运行一次 `--save`。
+
+### Cloudinary 提示不接受 Cloud name / API Key / API Secret
+
+三项里有一项复制错了，或 API Key 已被停用。到 API Keys 页面核对：Cloud name 在页面顶部，API Key 和 API Secret 要用同一行的那一对。提示「本月免费额度已用完」时要等下个统计周期，或换回聚合图床。
 
 ### 聚合图床提示上传太频繁或空间不足
 

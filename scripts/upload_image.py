@@ -13,6 +13,9 @@
   superbed / imgbb（可选，新手推荐 superbed）
       用用户自己账号的 API 密钥直传聚合图床或 ImgBB，不用装任何软件。
       第一次配置用 setup_image_host.py，它会给出申请链接并校验密钥。
+  cloudinary（可选）
+      用用户自己账号的 Cloud name + API Key + API Secret 签名直传 Cloudinary。
+      免费每月 25 个额度；海外服务，国内部分网络可能打不开，配好后先在公众号里试一张。
 
 用法:
     upload_image.py <图1> [图2 ...]       # 输出「本地路径<TAB>公网URL」
@@ -26,7 +29,7 @@
   2. 环境变量 WEIWUMING_IMAGE_BACKEND
   3. 配置文件里的 "backend" 字段
   4. 自动：R2 五项配置齐全则用 r2，其次是已保存密钥的 superbed、imgbb，
-     都没有则用 picgo
+     再次是三项齐全的 cloudinary，都没有则用 picgo
 
 配置来源（环境变量优先于配置文件）:
   A. 环境变量:
@@ -36,6 +39,8 @@
        R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
        R2_BUCKET / R2_DOMAIN
        SUPERBED_TOKEN / IMGBB_TOKEN
+       CLOUDINARY_URL=cloudinary://<API Key>:<API Secret>@<Cloud name>
+       （或 CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET）
   B. 本地配置文件 ~/.weiwuming/image-host.json:
        {"backend": "picgo",
         "picgo": {"api_url": "http://127.0.0.1:36677/upload",
@@ -43,7 +48,8 @@
         "r2": {"account_id": "", "access_key_id": "", "secret_access_key": "",
                 "bucket": "", "domain": "https://img.example.com"},
         "superbed": {"token": ""},
-        "imgbb": {"token": ""}}
+        "imgbb": {"token": ""},
+        "cloudinary": {"cloud_name": "", "api_key": "", "api_secret": ""}}
 
 PicGo GUI 默认接口是 http://127.0.0.1:36677/upload。用户必须先在 PicGo
 中配置并选中自己的图床，同时保持 PicGo Server 正在运行。若服务启用了
@@ -52,6 +58,10 @@ PicGo GUI 默认接口是 http://127.0.0.1:36677/upload。用户必须先在 Pic
 R2 走 AWS SigV4 签名的 S3 兼容接口（region 固定为 auto），对象键为
 weiwuming/<内容hash>.<后缀>，返回 <domain>/<对象键>。domain 应是绑定到
 该存储桶的公开访问域名。
+
+Cloudinary 走 Upload API 的签名上传（参数按名排序拼接后加 API Secret 取 SHA-1），
+public_id 为 weiwuming/<内容hash>，返回响应里的 secure_url（res.cloudinary.com）。
+检测用 Admin API 的 /ping（Basic 认证），不消耗上传额度。
 
 行为:
   - http/https 远程 URL 原样返回，不重复上传
@@ -70,6 +80,7 @@ weiwuming/<内容hash>.<后缀>，返回 <domain>/<对象键>。domain 应是绑
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import hmac
@@ -77,6 +88,7 @@ import json
 import mimetypes
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,7 +109,7 @@ LEGACY_CACHE_FILE = HOME_CFG / "picgo-upload-cache.json"
 DEFAULT_API_URL = "http://127.0.0.1:36677/upload"
 DEFAULT_TIMEOUT = 90.0
 
-BACKENDS = ("picgo", "r2", "superbed", "imgbb")
+BACKENDS = ("picgo", "r2", "superbed", "imgbb", "cloudinary")
 R2_KEY_PREFIX = "weiwuming"
 R2_REQUIRED_KEYS = ("account_id", "access_key_id", "secret_access_key", "bucket", "domain")
 R2_TIMEOUT = 120.0
@@ -122,6 +134,13 @@ TOKEN_PROVIDERS: dict[str, dict[str, str]] = {
 }
 SETUP_SCRIPT = Path(__file__).resolve().with_name("setup_image_host.py")
 
+CLOUDINARY_KEYS = ("cloud_name", "api_key", "api_secret")
+CLOUDINARY_LABELS = {"cloud_name": "Cloud name", "api_key": "API Key", "api_secret": "API Secret"}
+CLOUDINARY_FOLDER = "weiwuming"
+CLOUDINARY_TIMEOUT = 120.0
+# 仅为测试留的接缝：真实环境永远是这个地址，测试里指向本地 http 服务
+CLOUDINARY_API_BASE = "https://api.cloudinary.com"
+
 
 class PicGoError(RuntimeError):
     """PicGo 配置、连接或响应错误。"""
@@ -137,6 +156,14 @@ class TokenHostError(RuntimeError):
 
 class TokenAuthError(TokenHostError):
     """密钥无效。与网络错误分开，配置引导要据此给出不同提示。"""
+
+
+class CloudinaryError(RuntimeError):
+    """Cloudinary 配置、连接或响应错误。"""
+
+
+class CloudinaryAuthError(CloudinaryError):
+    """Cloud name / API Key / API Secret 不对。与网络错误分开，配置引导据此给出不同提示。"""
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -197,6 +224,45 @@ def load_token_config(provider: str) -> dict[str, Any]:
     return {"provider": provider, "token": str(token).strip()}
 
 
+def parse_cloudinary_url(value: str) -> dict[str, str]:
+    """解析 cloudinary://<API Key>:<API Secret>@<Cloud name>（允许带 CLOUDINARY_URL= 前缀）。
+
+    控制台 API Keys 页给的是带 <your_api_key> 占位符的模板，没替换就直接报错。"""
+    text = value.strip()
+    if text.upper().startswith("CLOUDINARY_URL="):
+        text = text.split("=", 1)[1].strip()
+    parsed = urllib.parse.urlsplit(text)
+    if parsed.scheme != "cloudinary" or not parsed.hostname or parsed.username is None or parsed.password is None:
+        raise CloudinaryError("CLOUDINARY_URL 的格式应为 cloudinary://<API Key>:<API Secret>@<Cloud name>。")
+    config = {
+        "cloud_name": parsed.hostname,
+        "api_key": urllib.parse.unquote(parsed.username),
+        "api_secret": urllib.parse.unquote(parsed.password),
+    }
+    if any("<" in item or ">" in item for item in config.values()):
+        raise CloudinaryError("CLOUDINARY_URL 里还留着 <your_api_key> 这样的占位符，请换成真实的 API Key 和 API Secret。")
+    return config
+
+
+def load_cloudinary_config() -> dict[str, Any]:
+    """环境变量 CLOUDINARY_URL 优先，其次单独的三个环境变量，最后是配置文件。"""
+    env_url = os.environ.get("CLOUDINARY_URL", "").strip()
+    if env_url:
+        try:
+            return parse_cloudinary_url(env_url)
+        except CloudinaryError:
+            pass  # 格式不对时按没设置处理，交给后面的校验报缺项
+    section = _section("cloudinary")
+    return {
+        key: str(os.environ.get(f"CLOUDINARY_{key.upper()}") or section.get(key) or "").strip()
+        for key in CLOUDINARY_KEYS
+    }
+
+
+def cloudinary_missing_keys(config: dict[str, Any]) -> list[str]:
+    return [CLOUDINARY_LABELS[key] for key in CLOUDINARY_KEYS if not config.get(key)]
+
+
 def _pinned_backend(explicit: str | None = None) -> str | None:
     """用户明确指定的后端；没指定返回 None。"""
     for candidate in (explicit, os.environ.get("WEIWUMING_IMAGE_BACKEND"), _read_json(CONFIG_FILE).get("backend")):
@@ -218,6 +284,8 @@ def select_backend(explicit: str | None = None) -> str:
     for provider in TOKEN_PROVIDERS:
         if load_token_config(provider)["token"]:
             return provider
+    if not cloudinary_missing_keys(load_cloudinary_config()):
+        return "cloudinary"
     return "picgo"
 
 
@@ -524,6 +592,106 @@ def token_upload(config: dict[str, Any], filepath: str) -> str:
     return public_url
 
 
+# ---------- Cloudinary（用户自己账号的 Cloud name + API Key + API Secret） ----------
+
+def cloudinary_validate(config: dict[str, Any]) -> None:
+    missing = cloudinary_missing_keys(config)
+    if missing:
+        raise CloudinaryError("Cloudinary 配置缺少：" + "、".join(missing))
+    name = str(config["cloud_name"])
+    if not name.isascii() or not all(char.isalnum() or char in "-_" for char in name):
+        raise CloudinaryError("Cloud name 只能有字母、数字、短横线和下划线，请从控制台原样复制。")
+
+
+def cloudinary_signature(params: dict[str, str], api_secret: str) -> str:
+    """Upload API 的签名：参数（不含 file、api_key 等）按名排序拼成 a=1&b=2，接上 API Secret 取 SHA-1。"""
+    to_sign = "&".join(f"{name}={params[name]}" for name in sorted(params))
+    return hashlib.sha1((to_sign + api_secret).encode("utf-8")).hexdigest()
+
+
+def _cloudinary_url(config: dict[str, Any], path: str) -> str:
+    return f"{CLOUDINARY_API_BASE}/v1_1/{config['cloud_name']}/{path}"
+
+
+def _cloudinary_request(request: urllib.request.Request) -> tuple[int, dict[str, Any]]:
+    """发请求，返回状态码和 JSON 正文。出错时正文里也有 {"error": {"message": ...}}，一并交给调用方。"""
+    request.add_header("User-Agent", TOKEN_USER_AGENT)
+    request.add_header("Accept", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=CLOUDINARY_TIMEOUT) as response:
+            status, raw = int(response.status), response.read()
+    except urllib.error.HTTPError as exc:
+        status, raw = exc.code, exc.read()
+    except urllib.error.URLError as exc:
+        raise CloudinaryError(f"连不上 Cloudinary：{exc.reason}") from exc
+    except TimeoutError as exc:
+        raise CloudinaryError("连接 Cloudinary 超时。") from exc
+    try:
+        body = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        body = {}
+    return status, body if isinstance(body, dict) else {}
+
+
+def _cloudinary_raise_for(status: int, body: dict[str, Any]) -> None:
+    error = body.get("error")
+    detail = str((error.get("message") if isinstance(error, dict) else error) or "")[:200]
+    # 401：API Key / Secret 不对；404：没有这个 Cloud name
+    if status in (401, 403, 404):
+        raise CloudinaryAuthError(f"Cloudinary 不接受这组 Cloud name / API Key / API Secret（{detail or status}）。")
+    if status in (420, 429):
+        raise CloudinaryError("Cloudinary 请求太频繁，或本月免费额度已用完，稍后再试。")
+    raise CloudinaryError(f"Cloudinary 返回 HTTP {status}：{detail or '没有错误说明'}")
+
+
+def check_cloudinary(config: dict[str, Any]) -> None:
+    """用 Admin API 的 /ping 校验三项凭据，不上传、不耗额度。"""
+    cloudinary_validate(config)
+    credentials = base64.b64encode(f"{config['api_key']}:{config['api_secret']}".encode()).decode()
+    request = urllib.request.Request(
+        _cloudinary_url(config, "ping"), method="GET", headers={"Authorization": f"Basic {credentials}"}
+    )
+    status, body = _cloudinary_request(request)
+    if status != 200 or body.get("status") != "ok":
+        _cloudinary_raise_for(status, body)
+
+
+def cloudinary_public_id(filepath: str) -> str:
+    # 用内容 hash 当 public_id：同一张图重复上传落在同一个地址，也不把本地文件名传上去
+    return f"{CLOUDINARY_FOLDER}/{file_hash(filepath)[:16]}"
+
+
+def cloudinary_upload(config: dict[str, Any], filepath: str) -> str:
+    cloudinary_validate(config)
+    params = {"public_id": cloudinary_public_id(filepath), "timestamp": str(int(time.time()))}
+    fields = {**params, "api_key": config["api_key"], "signature": cloudinary_signature(params, config["api_secret"])}
+    extension = os.path.splitext(filepath)[1].lower() or ".jpg"
+    content_type = mimetypes.guess_type(filepath)[0] or "application/octet-stream"
+    boundary = uuid.uuid4().hex
+    payload = b"".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        for name, value in fields.items()
+    )
+    payload += (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{file_hash(filepath)[:16]}{extension}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n"
+    ).encode() + Path(filepath).read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    request = urllib.request.Request(
+        _cloudinary_url(config, "image/upload"),
+        data=payload,
+        method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    status, body = _cloudinary_request(request)
+    if status >= 400 or "error" in body:
+        _cloudinary_raise_for(status, body)
+    public_url = body.get("secure_url") or body.get("url")
+    if not isinstance(public_url, str) or not public_url.startswith(("http://", "https://")):
+        raise CloudinaryError("Cloudinary 的响应里没有有效的图片地址。")
+    return public_url
+
+
 # ---------- 检测 ----------
 
 def _picgo_was_set_up() -> bool:
@@ -556,20 +724,29 @@ def detect_status(explicit: str | None = None) -> dict[str, Any]:
     backend = select_backend(explicit)
     if backend in TOKEN_PROVIDERS and not load_token_config(backend)["token"]:
         return _not_configured(backend, f"还没有保存 {TOKEN_PROVIDERS[backend]['label']} 的密钥。")
+    missing_cloudinary = cloudinary_missing_keys(load_cloudinary_config())
+    if backend == "cloudinary" and len(missing_cloudinary) == len(CLOUDINARY_KEYS):
+        return _not_configured(backend, "还没有保存 Cloudinary 的 Cloud name、API Key 和 API Secret。")
     try:
         if backend == "r2":
             check_r2(load_r2_config())
         elif backend in TOKEN_PROVIDERS:
             check_token(load_token_config(backend))
+        elif backend == "cloudinary":
+            check_cloudinary(load_cloudinary_config())
         else:
             check_picgo(load_config())
-    except (PicGoError, R2Error, TokenHostError) as exc:
+    except (PicGoError, R2Error, TokenHostError, CloudinaryError) as exc:
         missing_r2 = r2_missing_keys(load_r2_config())
         half_done_r2 = 0 < len(missing_r2) < len(R2_REQUIRED_KEYS)
+        half_done_cloudinary = 0 < len(missing_cloudinary) < len(CLOUDINARY_KEYS)
         if backend == "picgo" and not _pinned_backend(explicit):
             if half_done_r2:
                 message = "R2 配置没填全，缺少：" + "、".join(missing_r2)
                 return {"state": "unavailable", "backend": "r2", "message": message}
+            if half_done_cloudinary:
+                message = "Cloudinary 配置没填全，缺少：" + "、".join(missing_cloudinary)
+                return {"state": "unavailable", "backend": "cloudinary", "message": message}
             if not _picgo_was_set_up():
                 return _not_configured(None, "还没有配置图床。")
             message = f"检测到用过 PicGo，但现在连不上，请先打开 PicGo。（{exc}）"
@@ -601,6 +778,8 @@ def run_check(explicit: str | None, as_json: bool) -> int:
             print(f"✓ R2 可用 | bucket={config['bucket']} | 域名={config['domain']}")
         elif backend in TOKEN_PROVIDERS:
             print(f"✓ {TOKEN_PROVIDERS[backend]['label']} 可用 | 密钥已保存")
+        elif backend == "cloudinary":
+            print(f"✓ Cloudinary 可用 | cloud={load_cloudinary_config()['cloud_name']} | 密钥已保存")
         else:
             config = load_config()
             auth = "已启用" if config["server_secret"] else "未启用"
@@ -627,12 +806,18 @@ def _is_token_config(config: dict[str, Any]) -> bool:
     return "provider" in config
 
 
+def _is_cloudinary_config(config: dict[str, Any]) -> bool:
+    return "cloud_name" in config
+
+
 def cache_key(config: dict[str, Any], filepath: str) -> str:
     """按后端实例隔离缓存，换了图床不会命中旧 URL。"""
     if _is_r2_config(config):
         endpoint = f"r2:{config.get('bucket', '')}@{config.get('domain', '')}"
     elif _is_token_config(config):
         endpoint = f"token:{config['provider']}"
+    elif _is_cloudinary_config(config):
+        endpoint = f"cloudinary:{config['cloud_name']}"
     else:
         endpoint = config["api_url"].rstrip("/")
     return hashlib.sha256(f"{endpoint}\0{file_hash(filepath)}".encode()).hexdigest()
@@ -674,6 +859,8 @@ def upload_one(path: str, config: dict[str, Any], cache: dict[str, str]) -> str:
         url = r2_upload(config, path)
     elif _is_token_config(config):
         url = token_upload(config, path)
+    elif _is_cloudinary_config(config):
+        url = cloudinary_upload(config, path)
     else:
         url = picgo_upload(config, path)
     cache[key] = url
@@ -729,6 +916,8 @@ def main() -> int:
         config = load_r2_config()
     elif backend in TOKEN_PROVIDERS:
         config = load_token_config(backend)
+    elif backend == "cloudinary":
+        config = load_cloudinary_config()
     else:
         config = load_config()
 
@@ -737,9 +926,11 @@ def main() -> int:
             r2_validate(config)
         elif backend in TOKEN_PROVIDERS:
             _token_validate(config)
+        elif backend == "cloudinary":
+            cloudinary_validate(config)
         else:
             validate_config(config)
-    except (PicGoError, R2Error, TokenHostError) as exc:
+    except (PicGoError, R2Error, TokenHostError, CloudinaryError) as exc:
         print(f"✗ {backend} 配置无效：{exc}", file=sys.stderr)
         print(f"  请检查环境变量或修改 {CONFIG_FILE}", file=sys.stderr)
         return 2
