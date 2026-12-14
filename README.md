@@ -7,7 +7,7 @@
 - 解析 `.docx` 的标题、段落、样式、表格、脚注、尾注和图片关系。
 - 在安装 LibreOffice 时自动将 legacy `.doc` 转换为 `.docx`。
 - 生成编者按、章节标题、注释、作者简介、人物卡片、书籍卡片和延伸阅读等编辑器语法。
-- 将图片上传到用户自己的图床：支持聚合图床、ImgBB、Cloudflare R2 和 PicGo。
+- 将图片上传到用户自己的图床：支持聚合图床、ImgBB、Cloudinary、Cloudflare R2 和 PicGo。
 - 自动检测图床是否可用；没配过的用户会得到小白配置步骤和免费申请链接。
 - 使用随 Skill 打包的编辑器快照和本地 `marked`、`jsdom` 生成微信粘贴版 HTML。
 - 校验编者按首位、模块严格排序、公网图片 URL、语法块配对和未渲染的语法残留。
@@ -23,7 +23,7 @@ Word / 文本
     ↓
 生成谓无名 Markdown
     ↓
-本地图片 → 用户自己的图床（聚合图床 / ImgBB / R2 / PicGo）→ 公网 URL
+本地图片 → 用户自己的图床（聚合图床 / ImgBB / Cloudinary / R2 / PicGo）→ 公网 URL
     ↓
 编辑器同源渲染与校验
     ↓
@@ -113,10 +113,11 @@ python scripts/upload_image.py --check
 |---|---|---|
 | `superbed`（新手推荐） | 用 API 密钥直传聚合图床 | 本地 `~/.weiwuming/image-host.json` 或环境变量 |
 | `imgbb`（备用） | 用 API 密钥直传 ImgBB | 同上 |
+| `cloudinary`（备用，海外） | 用 Cloud name + API Key/Secret 签名直传 Cloudinary | 同上 |
 | `r2` | S3 兼容接口直传用户自己的 Cloudflare R2 | 同上 |
 | `picgo` | 交给用户自己的 PicGo Server | PicGo 自己的配置，本项目不接触 |
 
-后端按此顺序决定：命令行 `--backend` → 环境变量 `WEIWUMING_IMAGE_BACKEND` → 配置文件 `"backend"` 字段 → 自动（R2 配全了用 R2，其次是已保存密钥的聚合图床、ImgBB，都没有则用 PicGo）。为什么推荐聚合图床，见 [`references/image-host.md`](references/image-host.md)。
+后端按此顺序决定：命令行 `--backend` → 环境变量 `WEIWUMING_IMAGE_BACKEND` → 配置文件 `"backend"` 字段 → 自动（R2 配全了用 R2，其次是已保存密钥的聚合图床、ImgBB，再其次是三项凭据齐全的 Cloudinary，都没有则用 PicGo）。为什么推荐聚合图床，见 [`references/image-host.md`](references/image-host.md)。
 
 ### PicGo
 

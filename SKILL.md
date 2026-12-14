@@ -1,7 +1,7 @@
 ---
 slug: weiwuming-formatter
 displayName: 谓无名公众号排版器
-version: 2.2.0
+version: 2.3.0
 summary: 把 Word/纯文本文章转成「谓无名」公众号编辑器语法的 Markdown，并用编辑器同源渲染出可直接粘贴进公众号后台的 HTML。
 license: MIT
 homepage: https://github.com/Roloyty/weiwuming-wechat-formatter
@@ -167,7 +167,8 @@ Act on the `state` field. Exit code 0 means `ready`; exit code 2 covers the othe
      printf '%s' '<密钥>' | python <SKILL_ROOT>/scripts/setup_image_host.py --save --provider superbed
      ```
      In Windows PowerShell: `'<密钥>' | python <SKILL_ROOT>/scripts/setup_image_host.py --save --provider superbed`. The command checks the key, uploads a 1-pixel test image to the user's own account, and only then saves. Never repeat the key in your replies, and never write it to any other file, including the article's project folder.
-  4. Exit code 0 → say it worked and continue. Exit code 1 → the key was rejected; ask them to copy it again. Exit code 2 → the host could not be reached; offer the backup with `setup_image_host.py --provider imgbb`, or skip images.
+     For Cloudinary the user sends three values (Cloud name, API Key, API Secret). Only the API Secret is secret: pass the other two as arguments and the secret on stdin — `printf '%s' '<API Secret>' | python <SKILL_ROOT>/scripts/setup_image_host.py --save --provider cloudinary --cloud-name <Cloud name> --api-key <API Key>`. A filled-in `cloudinary://<API Key>:<API Secret>@<Cloud name>` line on stdin also works.
+  4. Exit code 0 → say it worked and continue. Exit code 1 → the key was rejected; ask them to copy it again. Exit code 2 → the host could not be reached; offer a backup with `setup_image_host.py --provider imgbb` (or `--provider cloudinary`), or skip images.
   - Never register an account or fetch a key on the user's behalf, and do not open a browser unless they ask. Signing up is theirs to do; your part is to give them the link and wait.
   - If nobody can answer (a non-interactive run), do not wait: continue with empty image fields and put the setup output in `校对提醒`.
 - `unavailable` → they have a host that is not working right now (PicGo closed, key revoked, network down). Tell them the `message`, and do not send them through signup or switch backends on your own. If they cannot fix it now, continue with empty image fields and report it in `校对提醒`.
@@ -186,8 +187,9 @@ Act on the `state` field. Exit code 0 means `ready`; exit code 2 covers the othe
   python <SKILL_ROOT>/scripts/upload_image.py images/*.jpg
   # 每行输出「本地路径<TAB>公网URL」；--json 输出 JSON 映射
   ```
-  - Four backends are available and all upload to the **user's own** host: `superbed` (聚合图床, recommended for beginners), `imgbb`, `r2` (the user's Cloudflare R2 bucket), and `picgo` (the user's PicGo Server). The backend is resolved in this order: `--backend <name>` → `WEIWUMING_IMAGE_BACKEND` → the `"backend"` field in the config file → automatic (`r2` when all five R2 keys are present, then `superbed`, then `imgbb` when a key is saved, otherwise `picgo`). Do not switch backends on the user's behalf; just use whatever resolves.
+  - Five backends are available and all upload to the **user's own** host: `superbed` (聚合图床, recommended for beginners), `imgbb`, `cloudinary` (the user's Cloudinary account), `r2` (the user's Cloudflare R2 bucket), and `picgo` (the user's PicGo Server). The backend is resolved in this order: `--backend <name>` → `WEIWUMING_IMAGE_BACKEND` → the `"backend"` field in the config file → automatic (`r2` when all five R2 keys are present, then `superbed`, then `imgbb` when a key is saved, then `cloudinary` when all three credentials are saved, otherwise `picgo`). Do not switch backends on the user's behalf; just use whatever resolves.
   - For `superbed` / `imgbb`: the key lives in `~/.weiwuming/image-host.json` or the `SUPERBED_TOKEN` / `IMGBB_TOKEN` environment variables, and `setup_image_host.py --save` writes it. These are the user's own credentials — never print, echo, or copy them anywhere.
+  - For `cloudinary`: `cloud_name`, `api_key` and `api_secret` live in `~/.weiwuming/image-host.json` or come from `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET`). Images go to `res.cloudinary.com`, which some mainland networks cannot reach; if the WeChat backend cannot load them, suggest `superbed`. Never print, echo, or copy the API Secret anywhere.
   - For `picgo`: users must configure and select their own image host in PicGo, then keep PicGo Server running. The default API is `http://127.0.0.1:36677/upload`; override it with `PICGO_API_URL` or `~/.weiwuming/image-host.json` (see `references/image-host.md`).
   - For `r2`: users supply `account_id`, `access_key_id`, `secret_access_key`, `bucket` and `domain` through `~/.weiwuming/image-host.json` or the `R2_*` environment variables. These are the user's own credentials — never print, echo, or copy them anywhere.
   - If PicGo Server authentication is enabled, configure `PICGO_SERVER_SECRET` or `picgo.server_secret` in the local config file.
