@@ -11,6 +11,7 @@
 - 自动检测图床是否可用；没配过的用户会得到小白配置步骤和免费申请链接。
 - 使用随 Skill 打包的编辑器快照和本地 `marked`、`jsdom` 生成微信粘贴版 HTML。
 - 校验编者按首位、模块严格排序、公网图片 URL、语法块配对和未渲染的语法残留。
+- 把 iPhone 显示不了的扩展区生僻字（U+20000 起，如「𨘡」）换成 [GlyphWiki](https://glyphwiki.org) 的内嵌矢量字形，颜色跟随正文，深色模式下也看得见。
 - 将疑似错别字、标点和合规问题作为校对提醒列出，不静默修改原文。
 
 ## 工作流程
@@ -47,6 +48,7 @@ Markdown + 微信粘贴版 HTML + 浏览器预览
 │   ├── upload_image.py            # 图床检测与上传客户端
 │   └── render_html.js             # 编辑器同源 HTML 渲染与校验
 ├── tests/
+│   ├── test_rare_glyphs.py         # 生僻字转内嵌矢量字形测试
 │   ├── test_setup_image_host.py    # 图床检测、配置引导与密钥上传测试
 │   ├── test_setup_picgo.py         # PicGo CLI 引导测试
 │   └── test_upload_image.py        # PicGo API 客户端模拟服务测试
@@ -234,6 +236,8 @@ node scripts/render_html.js article.md --preview
 
 渲染器会拒绝标题或其他内容出现在编者按上方、模块顺序错误、本地图片路径、正文书籍卡片缺少出版社或出版年份、未成对语法块和无法识别的残留语法。
 
+文中有扩展区生僻字时，渲染器先从 GlyphWiki 取字形（缓存在 `~/.weiwuming/glyphwiki/`，同一篇再渲染不联网），再换成内嵌 SVG。取不到的字保留原样并输出 ⚠ 提醒，不算校验失败。`WEIWUMING_GLYPH_OFFLINE=1` 只用缓存；需要代理时用 Node 24 的 `NODE_USE_ENV_PROXY=1` 加 `HTTPS_PROXY`。
+
 文章固定顺序为：编者按 → 正文 → 目录（如有）→ 注释（如有）→ `---[note]` → 作者简介 → 译者简介（如有）→ 延伸阅读 → 两条 staff → 固定关注区。
 
 ## 常用编辑器语法
@@ -270,4 +274,4 @@ node scripts/render_html.js article.md --preview
 
 本仓库以 [MIT 协议](LICENSE) 开源。
 
-第三方组件按其原许可证提供：`vendor/marked.min.js` 为 [marked](https://github.com/markedjs/marked)（Copyright (c) 2011-2025 Christopher Jeffrey，MIT），版权声明保留在文件头部。
+第三方组件按其原许可证提供：`vendor/marked.min.js` 为 [marked](https://github.com/markedjs/marked)（Copyright (c) 2011-2025 Christopher Jeffrey，MIT）；`vendor/purify.min.js` 为 [DOMPurify](https://github.com/cure53/DOMPurify) 3.4.16（Cure53，Apache-2.0 或 MPL-2.0 双许可），版权声明均保留在文件头部。生僻字字形来自 [GlyphWiki](https://glyphwiki.org)，按其许可可自由使用（含商用、改动、再发布，不要求署名）。

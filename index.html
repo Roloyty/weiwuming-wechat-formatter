@@ -7,6 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=20260829">
     <link rel="shortcut icon" href="./favicon.svg?v=20260829">
     <script src="vendor/marked.min.js"></script>
+    <script src="vendor/purify.min.js"></script>
     <script>
         // 日间 / 夜间：顶栏开关写入的选择优先，否则跟随系统（样式里的 prefers-color-scheme）
         (function () { try { var t = localStorage.getItem('wwm-ui-theme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
@@ -289,11 +290,15 @@
         .main-container {
             flex: 1;
             display: flex;
+            min-height: 0;
             overflow: hidden;
         }
 
         .editor-panel {
-            width: 50%;
+            width: var(--editor-panel-width, 50%);
+            flex: 0 0 auto;
+            min-width: 0;
+            min-height: 0;
             display: flex;
             flex-direction: column;
             position: relative;
@@ -316,7 +321,34 @@
             font-weight: 500;
             letter-spacing: .28em;
             color: var(--accent);
+            flex-shrink: 0;
         }
+
+        .editor-panel > .panel-header { flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; }
+        .settings-toggle {
+            display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+            min-height: 26px; padding: 3px 7px; border: 1px solid transparent; border-radius: 4px;
+            background: transparent; color: var(--mute); font: 12px var(--ui-sans); cursor: pointer;
+        }
+        .settings-toggle:hover { color: var(--accent); border-color: var(--line); }
+        .settings-toggle svg { transition: transform .2s var(--ease-ink); }
+        .settings-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+        .settings-toggle:focus-visible, .panel-resizer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+        /* 分界线独立占位，悬停时显示握柄，不与编辑器滚动条重叠。 */
+        .panel-resizer { position: relative; flex-shrink: 0; background: var(--surface); touch-action: none; user-select: none; z-index: 6; }
+        .panel-resizer::before, .panel-resizer::after { content: ''; position: absolute; background: var(--line); }
+        .panel-resizer::after { border-radius: 2px; background: var(--faint); }
+        .panel-resizer-vertical { flex-basis: 7px; cursor: col-resize; }
+        .panel-resizer-vertical::before { top: 0; bottom: 0; width: 1px; left: 3px; }
+        .panel-resizer-vertical::after { top: 50%; left: 2px; width: 3px; height: 28px; transform: translateY(-50%); }
+        .panel-resizer-horizontal { height: 7px; cursor: row-resize; }
+        .panel-resizer-horizontal::before { left: 0; right: 0; top: 3px; height: 1px; }
+        .panel-resizer-horizontal::after { left: 50%; top: 2px; width: 28px; height: 3px; transform: translateX(-50%); }
+        .panel-resizer:hover, .panel-resizer.is-dragging { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+        .panel-resizer:hover::after, .panel-resizer.is-dragging::after { background: var(--accent); }
+        .style-options[hidden], .panel-resizer[hidden] { display: none; }
+        html.resizing-panels, html.resizing-panels * { cursor: var(--panel-resize-cursor) !important; user-select: none !important; }
 
         .panel-dot {
             width: 22px;
@@ -448,6 +480,7 @@
         /* 稿纸：等宽字、宽行距、朱砂光标 */
         .editor-input {
             flex: 1;
+            min-height: 80px;
             width: 100%;
             padding: 24px 28px 40px;
             border: none;
@@ -468,7 +501,9 @@
 
         /* ===== 预览台：校样台面 —— 网点底、裁切角线、尺寸标注 ===== */
         .preview-panel {
-            width: 50%;
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 0;
             display: flex;
             flex-direction: column;
             background-color: var(--wash);
@@ -1577,11 +1612,15 @@
         /* 模板、排版微调占整行；主题色与书籍色并排 */
         .style-options {
             display: grid;
+            flex: 0 0 auto;
+            min-height: 0;
+            align-content: start;
+            overflow: auto;
             grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
             gap: 12px 24px;
             padding: 16px 20px 14px;
             background: var(--surface);
-            border-bottom: 1px solid var(--line-soft);
+            border-bottom: none;
         }
 
         .style-option {
@@ -1942,6 +1981,8 @@
             body { height: auto; min-height: 100vh; }
             .main-container { flex-direction: column; overflow: visible; }
             .editor-panel, .preview-panel { width: 100%; }
+            .editor-panel, .preview-panel { flex: none; }
+            .panel-resizer-vertical { display: none; }
             .editor-input { min-height: 60vh; }
             .preview-content { overflow: visible; }
             .editor-panel { border-right: none; border-bottom: 1px solid var(--line); }
@@ -1994,9 +2035,9 @@
 
 
 <!-- 主体 -->
-<div class="main-container">
+<div class="main-container" id="workspacePanels">
     <!-- 编辑区 -->
-    <section class="editor-panel">
+    <section class="editor-panel" id="editorPanel">
         <div class="panel-header">
             <span class="panel-dot" aria-hidden="true"></span>
             文稿<span class="panel-tag">Markdown</span>
@@ -2005,6 +2046,10 @@
                 <span class="sync-scroll-switch"></span>
                 <span class="sync-scroll-text">同步滚屏</span>
             </label>
+            <button type="button" class="settings-toggle" id="settingsToggle" aria-expanded="true" aria-controls="styleOptions" aria-label="收起排版设置" title="收起排版设置">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+                排版设置
+            </button>
         </div>
         <div class="syntax-help" id="syntaxHelp">
             <strong>语法手册</strong>
@@ -2048,7 +2093,7 @@
             <code>&lt;mp-common-profile ...&gt;</code> 公众号关注卡片（保留微信原生HTML）
         </div>
         <!-- 主题颜色设置 -->
-        <div class="style-options">
+        <div class="style-options" id="styleOptions">
             <div class="style-option template-option">
                 <label for="templateSelect">模板：</label>
                 <select id="templateSelect" class="template-select" onchange="setTemplate(this.value)"></select>
@@ -2091,11 +2136,13 @@
                 <button type="button" class="typo-reset" onclick="resetTypoGroup()" title="把当前这一组恢复成默认">重置</button>
             </div>
         </div>
+        <div class="panel-resizer panel-resizer-horizontal" id="settingsResizer" role="separator" tabindex="0" aria-label="上下调整排版设置区高度" aria-orientation="horizontal" aria-controls="styleOptions" title="上下拖动调整高度，双击恢复默认"></div>
         <textarea class="editor-input" id="editor" placeholder="在此输入 Markdown 内容...&#10;&#10;特殊语法：&#10;>>> 编者按内容 — 编者按框&#10;## 小标题 — 蓝色居中（分割线下方）&#10;### 大标题 / 作者 — 章节标题（分割线上方）&#10;---[dot] — 点线分割线&#10;---[notes] / ---[/notes] — 注释区（可滚动）&#10;^[①脚注] — 注释条目&#10;&#10;快捷键：Ctrl+Enter 复制排版结果" oninput="updatePreview()"></textarea>
     </section>
 
+    <div class="panel-resizer panel-resizer-vertical" id="panelsResizer" role="separator" tabindex="0" aria-label="左右调整编辑区与预览区宽度" aria-orientation="vertical" aria-controls="editorPanel previewPanel" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" title="左右拖动调整宽度，双击恢复均分"></div>
     <!-- 预览区 -->
-    <section class="preview-panel">
+    <section class="preview-panel" id="previewPanel">
         <div class="panel-header">
             <span class="panel-dot" aria-hidden="true"></span>
             预览<span class="panel-tag">WeChat</span>
@@ -2160,13 +2207,48 @@
     }
     const blankBookCoverSrc = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="188" height="282" viewBox="0 0 188 282"><rect width="188" height="282" fill="#ffffff"/></svg>');
 
+    function escapeHtml(value) {
+        return String(value || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // 卡片语法（[book:] [universal:] [reading-book:] [staff:] 等）的字段是「可含 HTML 实体的纯文字」：
+    // 文稿流水线 formatter/core.mjs 的 safeField 会写入 &amp; &quot; 和代表字段内竖线的 &#124;，
+    // 手写稿里则可能直接出现 & < "。先把实体还原成文字，再整体转义后拼进 HTML——实体照常显示，
+    // 而 " < > 无法逃出属性或拼出标签（ARTEX #25：[book:x" onerror=… 封面注入）。
+    // textarea 的 innerHTML 按 RCDATA 解析，只会得到一个文本节点，不会创建元素。
+    const cardFieldDecoder = document.createElement('textarea');
+    function decodeCardField(value) {
+        cardFieldDecoder.innerHTML = String(value || '');
+        return cardFieldDecoder.value;
+    }
+    function cardText(value) {
+        return escapeHtml(decodeCardField(value));
+    }
+
+    // 卡片图片地址：http(s)、blob:、file:、data:image/ 与不带协议的相对路径（assets/x.jpg）照常使用；
+    // 其余协议（javascript:、vbscript:、data:text/html 等）一律视为空，回退占位图或纯文字卡片。
+    // 判断协议前先去掉浏览器解析 URL 时会忽略的空白与控制字符，防 java\tscript: 之类的写法。
+    // 返回还原实体后的地址，拼进属性时仍要 escapeHtml。
+    function safeCardImgUrl(value) {
+        const url = decodeCardField(value).trim();
+        const bare = url.replace(/[\x00-\x20]/g, '');
+        const scheme = bare.match(/^([a-z][a-z0-9+.-]*):/i);
+        if (!scheme || /^(https?|blob|file)$/i.test(scheme[1]) || /^data:image\//i.test(bare)) return url;
+        return '';
+    }
+
     function renderBookCoverImg(src, altText) {
-        const coverSrc = (src || '').trim();
-        const alt = altText || '';
+        const coverSrc = safeCardImgUrl(src);
+        const alt = cardText(altText);
         if (!coverSrc) {
             return `<img class="book-cover-placeholder" src="${blankBookCoverSrc}" alt="${alt}" />`;
         }
-        return `<img src="${coverSrc}" alt="${alt}" />`;
+        return `<img src="${escapeHtml(coverSrc)}" alt="${alt}" />`;
     }
 
     function getImgSrcFromHtml(imgHtml) {
@@ -3108,8 +3190,8 @@
                 result.push(`<section class="book-info">`);
                 result.push(`<p class="book-cover">${renderBookCoverImg(bookMatch[1], bookMatch[2])}</p>`);
                 result.push(`<p class="book-marker"><span>▲</span></p>`);
-                result.push(`<p class="book-title">《${bookMatch[2]}》</p>`);
-                result.push(`<p class="book-meta">${bookMatch[3]}，${bookMatch[4]}，${bookMatch[5]}</p>`);
+                result.push(`<p class="book-title">《${cardText(bookMatch[2])}》</p>`);
+                result.push(`<p class="book-meta">${cardText(bookMatch[3])}，${cardText(bookMatch[4])}，${cardText(bookMatch[5])}</p>`);
                 result.push(`</section>`);
                 result.push(`<section style="line-height:1em;margin:0 8px;"><p><br/></p></section>`);
                 continue;
@@ -3121,8 +3203,8 @@
                 result.push(`<section class="enbook-info">`);
                 result.push(`<p class="enbook-cover">${renderBookCoverImg(enbookMatch[1], enbookMatch[2])}</p>`);
                 result.push(`<p class="enbook-marker"><span>▲</span></p>`);
-                result.push(`<p class="enbook-title"><em><strong>${enbookMatch[2]}</strong></em></p>`);
-                result.push(`<p class="enbook-meta">${enbookMatch[3]}，${enbookMatch[4]}，${enbookMatch[5]}</p>`);
+                result.push(`<p class="enbook-title"><em><strong>${cardText(enbookMatch[2])}</strong></em></p>`);
+                result.push(`<p class="enbook-meta">${cardText(enbookMatch[3])}，${cardText(enbookMatch[4])}，${cardText(enbookMatch[5])}</p>`);
                 result.push(`</section>`);
                 result.push(`<section style="line-height:1em;margin:0 8px;"><p><br/></p></section>`);
                 continue;
@@ -3134,8 +3216,8 @@
                 result.push(`<section class="jpbook-info">`);
                 result.push(`<p class="jpbook-cover">${renderBookCoverImg(jpbookMatch[1], jpbookMatch[2])}</p>`);
                 result.push(`<p class="jpbook-marker"><span>▲</span></p>`);
-                result.push(`<p class="jpbook-title">『${jpbookMatch[2]}』</p>`);
-                result.push(`<p class="jpbook-meta">${jpbookMatch[3]}，${jpbookMatch[4]}，${jpbookMatch[5]}</p>`);
+                result.push(`<p class="jpbook-title">『${cardText(jpbookMatch[2])}』</p>`);
+                result.push(`<p class="jpbook-meta">${cardText(jpbookMatch[3])}，${cardText(jpbookMatch[4])}，${cardText(jpbookMatch[5])}</p>`);
                 result.push(`</section>`);
                 result.push(`<section style="line-height:1em;margin:0 8px;"><p><br/></p></section>`);
                 continue;
@@ -3154,14 +3236,15 @@
                     }
                     title = title.replace(/^\*\*|\*\*$/g, '');
                     result.push(`<section class="person-info">`);
-                    // 图片 URL 留空 → 纯文字卡片，不输出空 src 的 img（微信里会显示裂图）
-                    if (parts[0].trim() !== '') {
-                        result.push(`<p class="person-photo"><img src="${parts[0]}" /></p>`);
+                    // 图片 URL 留空或协议不安全 → 纯文字卡片，不输出空/危险 src 的 img（空 src 在微信里会显示裂图）
+                    const personPhotoSrc = safeCardImgUrl(parts[0]);
+                    if (personPhotoSrc) {
+                        result.push(`<p class="person-photo"><img src="${escapeHtml(personPhotoSrc)}" /></p>`);
                     }
                     result.push(`<p class="person-marker"><span>▲</span></p>`);
-                    result.push(`<p class="person-name"><strong>${title}</strong></p>`);
+                    result.push(`<p class="person-name"><strong>${cardText(title)}</strong></p>`);
                     for (let i = 2; i < parts.length; i++) {
-                        result.push(`<p class="person-bio">${parts[i]}</p>`);
+                        result.push(`<p class="person-bio">${cardText(parts[i])}</p>`);
                     }
                     result.push(`</section>`);
                     result.push(`<section style="line-height:1em;margin:0 8px;"><p><br/></p></section>`);
@@ -3183,13 +3266,14 @@
                     }
                     title = title.replace(/^\*\*|\*\*$/g, '');
                     result.push(`<section class="person-info origin-info">`);
-                    if (parts[0].trim() !== '') {
-                        result.push(`<p class="person-photo origin-photo"><img src="${parts[0]}" /></p>`);
+                    const originPhotoSrc = safeCardImgUrl(parts[0]);
+                    if (originPhotoSrc) {
+                        result.push(`<p class="person-photo origin-photo"><img src="${escapeHtml(originPhotoSrc)}" /></p>`);
                     }
                     result.push(`<p class="person-marker"><span>▲</span></p>`);
-                    result.push(`<p class="person-name"><strong>${title}</strong></p>`);
+                    result.push(`<p class="person-name"><strong>${cardText(title)}</strong></p>`);
                     for (let i = firstMetaIndex; i < parts.length; i++) {
-                        result.push(`<p class="person-bio">${parts[i]}</p>`);
+                        result.push(`<p class="person-bio">${cardText(parts[i])}</p>`);
                     }
                     result.push(`</section>`);
                     result.push(`<section style="line-height:1em;margin:0 8px;"><p><br/></p></section>`);
@@ -3202,7 +3286,7 @@
             if (bioTitleMatch) {
                 inBioSection = true;
                 result.push('<section class="bio-section">');
-                result.push('<p class="bio-title">' + bioTitleMatch[1] + '</p>');
+                result.push('<p class="bio-title">' + cardText(bioTitleMatch[1]) + '</p>');
                 result.push('<section class="divider"><section class="divider-rule"><p><br /></p></section><section class="divider-gap"><section class="divider-dot"><p><br /></p></section></section></section>');
                 continue;
             }
@@ -3210,7 +3294,10 @@
             // [bio-img:url] 简介区图片
             let bioImgMatch = line.trim().match(/^\[bio-img:(.+?)\]$/);
             if (bioImgMatch && inBioSection) {
-                result.push('<p class="bio-img"><img src="' + bioImgMatch[1] + '" /></p>');
+                const bioImgSrc = safeCardImgUrl(bioImgMatch[1]);
+                if (bioImgSrc) {
+                    result.push('<p class="bio-img"><img src="' + escapeHtml(bioImgSrc) + '" /></p>');
+                }
                 continue;
             }
 
@@ -3234,18 +3321,18 @@
             if (readingTitleMatch) {
                 inReadingSection = true;
                 result.push('<section class="reading-section">');
-                result.push('<p class="reading-title">' + readingTitleMatch[1] + '</p>');
+                result.push('<p class="reading-title">' + cardText(readingTitleMatch[1]) + '</p>');
                 continue;
             }
 
             // [reading-book:书名|编者|译者|图片url] 延伸阅读书籍（中文书名自动带《》，译者和图片url可省略）
             let readingBookMatch = line.trim().match(/^\[reading-book:([^|]*)\|([^|]*)(?:\|([^|]*))?(?:\|([^\]]*))?\]$/);
             if (readingBookMatch && inReadingSection) {
-                result.push('<p class="reading-book-title">《' + readingBookMatch[1] + '》</p>');
+                result.push('<p class="reading-book-title">《' + cardText(readingBookMatch[1]) + '》</p>');
                 result.push('<section class="divider"><section class="divider-rule"><p><br /></p></section><section class="divider-gap"><section class="divider-dot"><p><br /></p></section></section></section>');
-                result.push('<p class="reading-meta">' + readingBookMatch[2] + '</p>');
+                result.push('<p class="reading-meta">' + cardText(readingBookMatch[2]) + '</p>');
                 if (readingBookMatch[3]) {
-                    result.push('<p class="reading-meta">' + readingBookMatch[3] + '</p>');
+                    result.push('<p class="reading-meta">' + cardText(readingBookMatch[3]) + '</p>');
                 }
                 result.push('<p class="reading-cover">' + renderBookCoverImg(readingBookMatch[4] || '', readingBookMatch[1]) + '</p>');
                 continue;
@@ -3254,10 +3341,10 @@
             // [reading-enbook:书名|编者|出版社|图片url] 延伸阅读英文书籍
             let readingEnbookMatch = line.trim().match(/^\[reading-enbook:([^|]*)\|([^|]*)\|([^|]*)\|([^\]]*)\]$/);
             if (readingEnbookMatch && inReadingSection) {
-                result.push('<p class="reading-enbook-title">' + readingEnbookMatch[1] + '</p>');
+                result.push('<p class="reading-enbook-title">' + cardText(readingEnbookMatch[1]) + '</p>');
                 result.push('<section class="divider"><section class="divider-rule"><p><br /></p></section><section class="divider-gap"><section class="divider-dot"><p><br /></p></section></section></section>');
-                result.push('<p class="reading-meta">' + readingEnbookMatch[2] + '</p>');
-                result.push('<p class="reading-meta">' + readingEnbookMatch[3] + '</p>');
+                result.push('<p class="reading-meta">' + cardText(readingEnbookMatch[2]) + '</p>');
+                result.push('<p class="reading-meta">' + cardText(readingEnbookMatch[3]) + '</p>');
                 result.push('<p class="reading-cover">' + renderBookCoverImg(readingEnbookMatch[4], readingEnbookMatch[1]) + '</p>');
                 continue;
             }
@@ -3265,10 +3352,10 @@
             // [reading-jpbook:书名|编者|出版社|图片url] 延伸阅读日文书籍
             let readingJpbookMatch = line.trim().match(/^\[reading-jpbook:([^|]*)\|([^|]*)\|([^|]*)\|([^\]]*)\]$/);
             if (readingJpbookMatch && inReadingSection) {
-                result.push('<p class="reading-jpbook-title">『' + readingJpbookMatch[1] + '』</p>');
+                result.push('<p class="reading-jpbook-title">『' + cardText(readingJpbookMatch[1]) + '』</p>');
                 result.push('<section class="divider"><section class="divider-rule"><p><br /></p></section><section class="divider-gap"><section class="divider-dot"><p><br /></p></section></section></section>');
-                result.push('<p class="reading-meta">' + readingJpbookMatch[2] + '</p>');
-                result.push('<p class="reading-meta">' + readingJpbookMatch[3] + '</p>');
+                result.push('<p class="reading-meta">' + cardText(readingJpbookMatch[2]) + '</p>');
+                result.push('<p class="reading-meta">' + cardText(readingJpbookMatch[3]) + '</p>');
                 result.push('<p class="reading-cover">' + renderBookCoverImg(readingJpbookMatch[4], readingJpbookMatch[1]) + '</p>');
                 continue;
             }
@@ -3290,7 +3377,7 @@
             // [staff:名字|职位] 编辑/审校信息（右对齐灰色12px）
             let staffMatch = line.trim().match(/^\[staff:(.+?)\|(.+?)\]$/);
             if (staffMatch) {
-                result.push('<div class="staff-section"><div class="staff-line"><span>' + staffMatch[1] + '丨' + staffMatch[2] + '</span></div></div>');
+                result.push('<div class="staff-section"><div class="staff-line"><span>' + cardText(staffMatch[1]) + '丨' + cardText(staffMatch[2]) + '</span></div></div>');
                 continue;
             }
 
@@ -3375,6 +3462,204 @@
 
         return result.join('\n');
     }
+
+    // ===== 生僻字 → 内嵌矢量字形 =====
+    // iOS 的系统字体没有收 CJK 扩展 B 及以后各区（U+20000 起，如「𨘡」）的汉字，公众号正文又不能加载字体，
+    // 这些字在 iPhone 上会显示成方框（安卓多数能显示）。预览和复制结果里把它们换成 GlyphWiki 的明朝体矢量字形：
+    // - GlyphWiki 的字形可自由使用（含商用、改动、再发布，不要求署名），接口允许跨域。
+    //   优先取大陆字形 u<码位>-g，没有再取通用字形 u<码位>。
+    // - fill="currentColor" 跟随所在段落的颜色：微信深色模式不处理 SVG 内部节点，但会改段落的 color，
+    //   字形跟着变浅（2026-12 iPhone 浅色 / 深色实测通过）。不要改成固定颜色，深色模式下会看不见。
+    // - 公众号会删 id、<style>，也不支持 <use>，所以每个字都是独立的 <svg><path>，不共用定义。
+    // 字形异步获取：第一次渲染时字先保持原样，取到后重渲染预览；复制时还有没取到的字会提示。
+    // skill 的 render_html.js 在 jsdom 里关掉自动获取，先 prefetch() 填好缓存，再走同步渲染。
+    const rareGlyphs = (function() {
+        const CHAR_RE = /[\u{20000}-\u{3FFFF}]/u;
+        const CHAR_RE_G = /[\u{20000}-\u{3FFFF}]/gu;
+        const SOURCE = 'https://glyphwiki.org/glyph/';
+        const STORE_KEY = 'wwm-rare-glyphs-v1';
+        const STORE_LIMIT = 400;
+        const RETRY_MS = 30000;
+        // 只放行路径命令和数字，拼进 HTML 时无需再转义
+        const PATH_RE = /^[MLHVCSQTAZmlhvcsqtaz0-9 .,-]{1,30000}$/;
+        const VIEWBOX_RE = /^-?\d+(\.\d+)?( -?\d+(\.\d+)?){3}$/;
+        const SKIP = 'pre, code, svg, script, style, textarea';
+        const cache = new Map();     // 字 → { v: viewBox, d: [路径] }；GlyphWiki 没有这个字时为 null
+        const pending = new Map();   // 字 → 正在进行的请求
+        const failedAt = new Map();  // 字 → 上次网络失败的时间，RETRY_MS 内不重试
+        let autoFetch = true;
+        let rerenderTimer = 0;
+
+        function valid(glyph) {
+            return !!glyph && typeof glyph.v === 'string' && VIEWBOX_RE.test(glyph.v) &&
+                Array.isArray(glyph.d) && glyph.d.length > 0 && glyph.d.every(function(p) { return typeof p === 'string' && PATH_RE.test(p); });
+        }
+
+        try {
+            const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+            Object.keys(saved).forEach(function(ch) {
+                if (CHAR_RE.test(ch) && valid(saved[ch])) cache.set(ch, saved[ch]);
+            });
+        } catch (e) { /* 存储不可用或内容损坏时只是重新获取 */ }
+
+        function persist() {
+            try {
+                const kept = {};
+                Array.from(cache).filter(function(entry) { return entry[1]; }).slice(-STORE_LIMIT)
+                    .forEach(function(entry) { kept[entry[0]] = entry[1]; });
+                localStorage.setItem(STORE_KEY, JSON.stringify(kept));
+            } catch (e) { /* 存不下时下次重新获取 */ }
+        }
+
+        // GlyphWiki 的 SVG：viewBox="0 0 200 200"，字形是若干 <path d="M x y L … Z">（兼容 <polygon points>）。
+        // 坐标保留一位小数，体积约减半。
+        function parseSvg(text) {
+            const view = /viewBox="([^"]+)"/.exec(text || '');
+            const paths = [];
+            String(text || '').replace(/<path\b[^>]*?\sd="([^"]+)"/g, function(m, d) { paths.push(d); return m; });
+            String(text || '').replace(/<polygon\b[^>]*?\spoints="([^"]+)"/g, function(m, points) {
+                const n = points.trim().split(/[\s,]+/);
+                let d = '';
+                for (let i = 0; i + 1 < n.length; i += 2) d += (i ? ' L ' : 'M ') + n[i] + ' ' + n[i + 1];
+                if (d) paths.push(d + ' Z');
+                return m;
+            });
+            const glyph = {
+                v: view ? view[1].trim().replace(/\s+/g, ' ') : '',
+                d: paths.map(function(d) {
+                    return d.replace(/-?\d*\.?\d+/g, function(num) { return String(Math.round(parseFloat(num) * 10) / 10); })
+                        .replace(/\s+/g, ' ').trim();
+                })
+            };
+            return valid(glyph) ? glyph : null;
+        }
+
+        async function fetchGlyph(ch) {
+            const hex = ch.codePointAt(0).toString(16);
+            for (const name of ['u' + hex + '-g', 'u' + hex]) {
+                const options = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(10000) } : {};
+                const res = await fetch(SOURCE + name + '.svg', options);
+                if (res.status === 404) continue;
+                if (!res.ok) throw new Error('GlyphWiki ' + res.status);
+                const glyph = parseSvg(await res.text());
+                if (glyph) return glyph;
+            }
+            return null;
+        }
+
+        // 取一组字的字形；结果写进缓存。返回的 Promise 在这组请求全部结束后兑现，值为本次新取到的字数。
+        function prefetch(chars) {
+            const jobs = [];
+            new Set(chars).forEach(function(ch) {
+                if (!CHAR_RE.test(ch) || cache.has(ch)) return;
+                if (pending.has(ch)) { jobs.push(pending.get(ch)); return; }
+                if (Date.now() - (failedAt.get(ch) || 0) < RETRY_MS) return;
+                const job = fetchGlyph(ch).then(function(glyph) {
+                    cache.set(ch, glyph);
+                    return glyph ? 1 : 0;
+                }, function() {
+                    failedAt.set(ch, Date.now());
+                    return 0;
+                }).finally(function() { pending.delete(ch); });
+                pending.set(ch, job);
+                jobs.push(job);
+            });
+            return Promise.all(jobs).then(function(counts) {
+                const got = counts.reduce(function(a, b) { return a + b; }, 0);
+                if (got) persist();
+                return got;
+            });
+        }
+
+        function scan(text) {
+            return Array.from(new Set(String(text || '').match(CHAR_RE_G) || []));
+        }
+
+        function svgMarkup(ch, glyph) {
+            return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + glyph.v + '" width="1em" height="1em" fill="currentColor"' +
+                ' aria-label="' + ch + '" style="display: inline-block; width: 1em; height: 1em; vertical-align: -0.12em; overflow: visible;">' +
+                glyph.d.map(function(d) { return '<path fill="currentColor" d="' + d + '"></path>'; }).join('') + '</svg>';
+        }
+
+        // 把 root 里文本节点中的扩展区汉字换成 <svg>（代码块里的不动）；返回还没有字形、可以去取的字。
+        function replaceIn(root) {
+            const doc = root.ownerDocument;
+            const missing = new Set();
+            const nodes = [];
+            const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (CHAR_RE.test(node.nodeValue) && !(node.parentElement && node.parentElement.closest(SKIP))) nodes.push(node);
+            }
+            nodes.forEach(function(node) {
+                const text = node.nodeValue;
+                const frag = doc.createDocumentFragment();
+                let last = 0;
+                let changed = false;
+                text.replace(CHAR_RE_G, function(ch, index) {
+                    const glyph = cache.get(ch);
+                    if (!glyph) {
+                        if (!cache.has(ch)) missing.add(ch);
+                        return ch;
+                    }
+                    if (index > last) frag.appendChild(doc.createTextNode(text.slice(last, index)));
+                    const holder = doc.createElement('span');
+                    holder.innerHTML = svgMarkup(ch, glyph);
+                    frag.appendChild(holder.firstChild);
+                    last = index + ch.length;
+                    changed = true;
+                    return ch;
+                });
+                if (!changed) return;
+                if (last < text.length) frag.appendChild(doc.createTextNode(text.slice(last)));
+                node.parentNode.replaceChild(frag, node);
+            });
+            return missing;
+        }
+
+        // postprocessHtml 发现缺字形时调用：后台去取，取到后重渲染一次预览
+        function fetchLater(chars) {
+            if (!autoFetch || typeof fetch !== 'function') return;
+            prefetch(chars).then(function(got) {
+                if (!got || typeof updatePreview !== 'function' || !document.getElementById('editor')) return;
+                clearTimeout(rerenderTimer);
+                rerenderTimer = setTimeout(updatePreview, 0);
+            });
+        }
+
+        // 复制前等正在进行的请求（最多 ms 毫秒）；返回是否取到了新字形
+        function settle(ms) {
+            if (!pending.size) return Promise.resolve(false);
+            const all = Promise.all(Array.from(pending.values())).then(function(counts) {
+                return counts.some(function(n) { return n > 0; });
+            });
+            return Promise.race([all, new Promise(function(resolve) { setTimeout(function() { resolve(false); }, ms); })]);
+        }
+
+        // root 里仍是文字、iPhone 可能显示不了的扩展区汉字（代码块除外）
+        function leftover(root) {
+            const chars = new Set();
+            const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (node.parentElement && node.parentElement.closest(SKIP)) continue;
+                (node.nodeValue.match(CHAR_RE_G) || []).forEach(function(ch) { chars.add(ch); });
+            }
+            return Array.from(chars);
+        }
+
+        return {
+            scan: scan,
+            prefetch: prefetch,
+            parseSvg: parseSvg,
+            replaceIn: replaceIn,
+            fetchLater: fetchLater,
+            settle: settle,
+            leftover: leftover,
+            has: function(ch) { return !!cache.get(ch); },
+            setAutoFetch: function(on) { autoFetch = !!on; }
+        };
+    })();
 
     // 后处理 HTML
     function postprocessHtml(html) {
@@ -3517,6 +3802,11 @@
         // 英文直引号 → 中文引号（仅转换文本内容，不影响HTML属性）
         // 使用更安全的方法：解析 DOM 后只处理文本节点
         let tempDiv = document.createElement('div');
+        // 进 DOM 前统一消毒：事件属性、<script>、javascript: 链接等在此剥除，style、section、data-* 等排版所需的照常保留。
+        // 公众号关注卡片 <mp-common-profile>（语法说明里「保留微信原生 HTML」的那段）不在 DOMPurify 默认白名单里，
+        // 要显式放行，它的属性全是 data-*，默认已允许。此处 html 已含卡片语法生成的全部内容，
+        // 消毒后 tempDiv 与最终的 preview.innerHTML 两处都安全。
+        html = DOMPurify.sanitize(html, { ADD_TAGS: ['mp-common-profile'] });
         tempDiv.innerHTML = html;
 
         // 全局追踪引号状态（跨文本节点保持一致）
@@ -3571,6 +3861,11 @@
             marker.remove();
         });
 
+        // 生僻字换成内嵌矢量字形（见 rareGlyphs）。插在消毒之后：路径只含命令和数字，已在 parseSvg 里校验。
+        // 还没取到字形的字先保持原样，后台取到后会重渲染预览。
+        const missingRare = rareGlyphs.replaceIn(tempDiv);
+        if (missingRare.size) rareGlyphs.fetchLater(Array.from(missingRare));
+
         html = tempDiv.innerHTML;
 
         return html;
@@ -3585,6 +3880,13 @@
             return;
         }
 
+        // 生僻字字形还在取的，最多等 3 秒，取到就先重渲染，复制结果里才是矢量字形
+        if (await rareGlyphs.settle(3000)) updatePreview();
+        const rareLeft = rareGlyphs.leftover(preview);
+        const okMessage = rareLeft.length
+            ? '⚠️ 已复制，但「' + rareLeft.join('') + '」没取到字形（检查网络后重新复制），iPhone 上会显示成方框'
+            : '✅ 复制成功！可直接粘贴到微信公众号编辑器';
+
         const styledHtml = generateInlineStyledHtml(preview);
         const plainText = preview.innerText;
 
@@ -3598,7 +3900,7 @@
                     'text/plain': new Blob([plainText], { type: 'text/plain' })
                 });
                 await navigator.clipboard.write([item]);
-                showToast('✅ 复制成功！可直接粘贴到微信公众号编辑器');
+                showToast(okMessage);
                 return;
             } catch (err) {
                 console.warn('现代剪贴板复制失败，改用浏览器原生复制：', err);
@@ -3628,7 +3930,7 @@
         try {
             const success = document.execCommand('copy');
             if (success) {
-                showToast('✅ 复制成功！可直接粘贴到微信公众号编辑器');
+                showToast(okMessage);
             } else {
                 showToast('复制失败，请手动选中预览区内容复制');
             }
@@ -4974,6 +5276,7 @@
         function invalidateEditorTops() { edTops = null; }
         editor.addEventListener('input', invalidateEditorTops);
         window.addEventListener('resize', invalidateEditorTops);
+        document.addEventListener('workspace-layout-change', invalidateEditorTops);
 
         // 锚点是否位于预览区内部的「定高滚动框」里（如 .toc-scroll / .notes-scroll，max-height+overflow）。
         // 这类框源码很长但渲染很短，框内锚点的 pTop 会溢出（甚至超过下一节），破坏单调性导致抽动 → 排除之。
@@ -5502,6 +5805,107 @@
             clearEditorHighlight();
         });
         window.addEventListener('resize', renderEditorHighlight);
+        document.addEventListener('workspace-layout-change', renderEditorHighlight);
+    })();
+
+    // 工作台布局只调整控件区域，不重新渲染文稿或改变模板参数。
+    (function initPanelLayout() {
+        const main = document.getElementById('workspacePanels');
+        const panel = document.getElementById('editorPanel');
+        const settings = document.getElementById('styleOptions');
+        const toggle = document.getElementById('settingsToggle');
+        const vertical = document.getElementById('panelsResizer');
+        const horizontal = document.getElementById('settingsResizer');
+        const storageKey = 'wwm-panel-layout-v1';
+        const layout = { ratio: 0.5, settingsHeight: null, collapsed: false };
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+            if (Number.isFinite(saved.ratio)) layout.ratio = Math.max(0, Math.min(1, saved.ratio));
+            if (Number.isFinite(saved.settingsHeight) && saved.settingsHeight > 0) layout.settingsHeight = saved.settingsHeight;
+            layout.collapsed = saved.collapsed === true;
+        } catch (e) { /* 布局偏好不可用时使用默认值。 */ }
+        const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+        function save() { try { localStorage.setItem(storageKey, JSON.stringify(layout)); } catch (e) { /* 隐私模式仍能调整当前页面。 */ } }
+        function bounds() {
+            const desktop = window.matchMedia ? window.matchMedia('(min-width: 901px)').matches : true;
+            const width = main.getBoundingClientRect().width - vertical.getBoundingClientRect().width;
+            const minWidth = Math.min(280, Math.max(0, width / 2));
+            const height = panel.getBoundingClientRect().height - panel.querySelector('.panel-header').getBoundingClientRect().height
+                - document.getElementById('syntaxHelp').getBoundingClientRect().height - horizontal.getBoundingClientRect().height - 100;
+            return { desktop, width, minWidth, maxWidth: width - minWidth, minHeight: 64,
+                maxHeight: Math.max(64, desktop ? height : window.innerHeight * 0.6) };
+        }
+        function apply(notify = true) {
+            settings.hidden = horizontal.hidden = layout.collapsed;
+            toggle.setAttribute('aria-expanded', String(!layout.collapsed));
+            toggle.setAttribute('aria-label', layout.collapsed ? '展开排版设置' : '收起排版设置');
+            toggle.title = toggle.getAttribute('aria-label');
+            const b = bounds();
+            if (b.desktop && b.width > 0) {
+                const width = clamp(b.width * layout.ratio, b.minWidth, b.maxWidth);
+                main.style.setProperty('--editor-panel-width', width + 'px');
+                vertical.setAttribute('aria-valuemin', Math.round(b.minWidth / b.width * 100));
+                vertical.setAttribute('aria-valuemax', Math.round(b.maxWidth / b.width * 100));
+                vertical.setAttribute('aria-valuenow', Math.round(width / b.width * 100));
+            }
+            settings.style.maxHeight = b.maxHeight + 'px';
+            if (layout.settingsHeight == null) settings.style.removeProperty('height');
+            else settings.style.height = clamp(layout.settingsHeight, b.minHeight, b.maxHeight) + 'px';
+            horizontal.setAttribute('aria-valuemin', b.minHeight);
+            horizontal.setAttribute('aria-valuemax', Math.round(b.maxHeight));
+            horizontal.setAttribute('aria-valuenow', Math.round(settings.getBoundingClientRect().height));
+            if (notify) document.dispatchEvent(new Event('workspace-layout-change'));
+        }
+        toggle.addEventListener('click', () => { layout.collapsed = !layout.collapsed; apply(); save(); });
+        for (const handle of [vertical, horizontal]) {
+            const isWidth = handle === vertical;
+            const reset = () => { if (isWidth) layout.ratio = 0.5; else layout.settingsHeight = null; apply(); save(); };
+            function resize(value, b) {
+                if (isWidth) layout.ratio = clamp(value, b.minWidth, b.maxWidth) / b.width;
+                else layout.settingsHeight = clamp(value, b.minHeight, b.maxHeight);
+                apply();
+            }
+            handle.addEventListener('dblclick', reset);
+            handle.addEventListener('keydown', (event) => {
+                const b = bounds();
+                if (isWidth && (!b.desktop || b.width <= 0)) return;
+                const decrease = isWidth ? 'ArrowLeft' : 'ArrowUp', increase = isWidth ? 'ArrowRight' : 'ArrowDown';
+                if (![decrease, increase, 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const current = (isWidth ? panel : settings).getBoundingClientRect()[isWidth ? 'width' : 'height'];
+                const value = event.key === 'Home' ? (isWidth ? b.minWidth : b.minHeight) : event.key === 'End' ? (isWidth ? b.maxWidth : b.maxHeight)
+                    : current + (event.key === decrease ? -1 : 1) * (event.shiftKey ? 40 : 8);
+                resize(value, b); save();
+            });
+            handle.addEventListener('pointerdown', (event) => {
+                const b = bounds();
+                if (event.button !== 0 || isWidth && (!b.desktop || b.width <= 0)) return;
+                event.preventDefault(); handle.focus({ preventScroll: true });
+                const start = isWidth ? event.clientX : event.clientY;
+                const size = (isWidth ? panel : settings).getBoundingClientRect()[isWidth ? 'width' : 'height'];
+                const original = { ...layout }, pointerId = event.pointerId;
+                handle.setPointerCapture(pointerId); handle.classList.add('is-dragging');
+                document.documentElement.classList.add('resizing-panels');
+                document.documentElement.style.setProperty('--panel-resize-cursor', isWidth ? 'col-resize' : 'row-resize');
+                function move(e) { if (e.pointerId === pointerId) resize(size + (isWidth ? e.clientX : e.clientY) - start, bounds()); }
+                function finish(e) {
+                    if (e.pointerId !== pointerId) return;
+                    handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', finish);
+                    handle.removeEventListener('pointercancel', finish); handle.removeEventListener('lostpointercapture', finish);
+                    window.removeEventListener('keydown', escape);
+                    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+                    handle.classList.remove('is-dragging'); document.documentElement.classList.remove('resizing-panels');
+                    document.documentElement.style.removeProperty('--panel-resize-cursor'); save();
+                }
+                function escape(e) { if (e.key === 'Escape') { Object.assign(layout, original); apply(); finish({ pointerId }); } }
+                handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', finish);
+                handle.addEventListener('pointercancel', finish); handle.addEventListener('lostpointercapture', finish);
+                window.addEventListener('keydown', escape);
+            });
+        }
+        window.addEventListener('resize', () => apply());
+        if (window.ResizeObserver) new ResizeObserver(() => apply()).observe(main);
+        apply();
     })();
 
     // 排版微调面板初始渲染
