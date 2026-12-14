@@ -1,7 +1,7 @@
 ---
 slug: weiwuming-formatter
 displayName: 谓无名公众号排版器
-version: 2.1.0
+version: 2.2.0
 summary: 把 Word/纯文本文章转成「谓无名」公众号编辑器语法的 Markdown，并用编辑器同源渲染出可直接粘贴进公众号后台的 HTML。
 license: MIT
 homepage: https://github.com/Roloyty/weiwuming-wechat-formatter
@@ -306,11 +306,12 @@ Act on the `state` field. Exit code 0 means `ready`; exit code 2 covers the othe
    ```
    - Produces `<文章名>.html` (WeChat paste-ready, inline-styled — identical to the editor's 复制 output) and `<文章名>.preview.html` (browser QA page with a **复制排版结果** button).
    - The renderer loads the web editor and runs its own `preprocessMarkdown → marked.parse → postprocessHtml → applyThemeToPreview → generateInlineStyledHtml` pipeline. **Never hand-write or post-edit the .html**; fix the markdown or editor and re-render.
-   - Editor lookup order: `--editor` arg → env `WEIWUMING_EDITOR_HTML` → `~/.weiwuming/render.json` (`editor_html`) → live `F:\py\tools.weiwuming.cn\index.html` → bundled `assets/editor-index.html` snapshot → legacy `F:\py\编辑器最终版\index.html`. The bundled root `index.html` plus `vendor/marked.min.js` is a directly openable copy of the same web editor.
+   - Editor lookup order: `--editor` arg → env `WEIWUMING_EDITOR_HTML` → `~/.weiwuming/render.json` (`editor_html`) → live `F:\py\tools.weiwuming.cn\index.html` → bundled `assets/editor-index.html` snapshot → legacy `F:\py\编辑器最终版\index.html`. The bundled root `index.html` plus `vendor/marked.min.js` and `vendor/purify.min.js` is a directly openable copy of the same web editor.
    - Templates: default output is the 谓无名 style. Only when the user asks for another look, add `--template <id>` (`academic` 学术期刊, `ink` 水墨朱砂, `graphite` 石墨极简, `editorial` 红白社论, `mint` 薄荷清新, `navy` 藏青商务). The bundled `index.html` / `assets/editor-index.html` are generated from the web editor by `scripts/export-skill-editor.mjs` in the fomatter-html repo (same rendering and templates, without the web-only document import); an older editor without templates rejects `--template` with exit 2. `--theme-color #rrggbb` / `--book-color #rrggbb` override the colors after the template.
    - For WeChat, open `<文章名>.preview.html` and click **复制排版结果**; do not copy raw HTML source or rely on selecting part of the preview page. The button writes the exact generated `text/html` payload, with a selection-copy fallback for restricted `file://` clipboard environments.
    - **Exit code must be 0.** The renderer validates: the editor note is first, article modules are in strict order, all `<img>` are public http(s) URLs, every syntax block rendered, no unparsed syntax residue (e.g. `---[`, `<<<`), and `>>> ` has its space. If it exits 1, fix the .md and re-render — do not deliver a failing pair.
    - Re-render after ANY edit to the .md, so the two deliverables never diverge. Rendering is idempotent: same .md → byte-identical .html.
+   - **Rare characters** (CJK Ext B and later, U+20000+, e.g. 𨘡) show as boxes on iPhone, so the editor replaces them with inline GlyphWiki SVG glyphs (`fill="currentColor"`, follows text color and dark mode). The renderer fetches the glyphs first and caches them in `~/.weiwuming/glyphwiki/`; the stats line reports `N 处生僻字转为矢量字形`. Keep the characters as plain text in the .md — never hand-write SVG or swap in look-alike characters. If it prints `⚠ 生僻字「…」没取到矢量字形`, retry with network; if it persists (GlyphWiki lacks the glyph), list it in 校对提醒.
 
 7. Validate before delivery.
    - `render_html.js` exited 0 (this covers image URLs, block pairing, and syntax residue mechanically).
@@ -369,6 +370,7 @@ If issues exist, list them with source snippets and a concise reason:
 - 政治/合规风险："..."，建议人工复核表述是否符合发布要求。
 - 人物信息存疑：<姓名> 生卒年在 Wikipedia 与 Kotobank 记载不一致，已采用 Kotobank。
 - 图片下载失败：<关键词>，未找到可用图片源。
+- 生僻字未转换：「𨘡」没取到矢量字形，iPhone 上会显示成方框；建议改写或加注。
 - 图床上传失败：`images/xxx.jpg`，语法块图片字段已留空；请确认当前图床后端可用后重跑 `scripts/upload_image.py`。
 - 图床未配置：本次图片字段已留空。配置步骤和免费申请链接：<粘贴 `setup_image_host.py` 的输出>；配好后告诉我，我把图片补上。
 - 图床不可用：<`--check --json` 返回的 message>，本次图片字段已留空；修好后告诉我，我把图片补上。

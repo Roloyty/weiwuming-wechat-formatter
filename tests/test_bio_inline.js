@@ -5,6 +5,8 @@ const { JSDOM } = require('jsdom');
 
 const root = path.resolve(__dirname, '..');
 const marked = fs.readFileSync(path.join(path.dirname(require.resolve('marked')), 'marked.umd.js'), 'utf8');
+// 编辑器 2026-10 起用 DOMPurify 消毒预览，jsdom 不加载外部脚本，和 marked 一样内联（同 render_html.js）
+const purify = fs.readFileSync(path.join(root, 'vendor', 'purify.min.js'), 'utf8');
 const titles = [
     'The Political Philosophy of Zhang Taiyan: The Resistance of Consciousness',
     'The Politics of Time in China and Japan: Back to the Future',
@@ -16,7 +18,9 @@ const md = `---[bio-title:作者简介]\n[bio:${bio}]\n---[/bio]\n\n---[bio-titl
 const editors = process.argv.slice(2);
 if (!editors.length) editors.push(path.join(root, 'index.html'), path.join(root, 'assets/editor-index.html'));
 for (const editor of editors) {
-    const html = fs.readFileSync(editor, 'utf8').replace(/<script\b[^>]*\bsrc=(["'])[^"']*marked(?:\.min)?\.js(?:\?[^"']*)?\1[^>]*>\s*<\/script>/i, () => `<script>${marked}</script>`);
+    const html = fs.readFileSync(editor, 'utf8')
+        .replace(/<script\b[^>]*\bsrc=(["'])[^"']*marked(?:\.min)?\.js(?:\?[^"']*)?\1[^>]*>\s*<\/script>/i, () => `<script>${marked}</script>`)
+        .replace(/<script\b[^>]*\bsrc=(["'])[^"']*purify(?:\.min)?\.js(?:\?[^"']*)?\1[^>]*>\s*<\/script>/i, () => `<script>${purify}</script>`);
     const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
     try {
         const w = dom.window;
